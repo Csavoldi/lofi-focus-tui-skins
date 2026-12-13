@@ -70,7 +70,6 @@ from lofi_focus_tui.options import (
     VIBE_OPTIONS,
 )
 from lofi_focus_tui.runtime import build_session_manager
-from lofi_focus_tui.skins.art import load_skin_art
 from lofi_focus_tui.skins.manager import SkinError, SkinManager
 from lofi_focus_tui.skins.museum import (
     MD5_RE,
@@ -78,7 +77,6 @@ from lofi_focus_tui.skins.museum import (
     MuseumError,
     parse_museum_url,
 )
-from lofi_focus_tui.skins.palette import rgb_of
 from lofi_focus_tui.tui.themes import DEFAULT_THEME, THEMES
 from lofi_focus_tui.tui.widgets import DURATIONS
 
@@ -233,8 +231,6 @@ class ServeHandler(BaseHTTPRequestHandler):
                 self._skins()
             elif url.path == "/skins/museum":
                 self._skins_museum(parse_qs(url.query))
-            elif url.path == "/skins/art":
-                self._skins_art(parse_qs(url.query))
             elif url.path == "/options":
                 self._ok(options=options_payload())
             elif url.path == "/history":
@@ -431,22 +427,6 @@ class ServeHandler(BaseHTTPRequestHandler):
             raise ServeError(str(exc))
         active = entry.id if select else skins.active_skin_id
         self._send_json({"ok": True, "skin": entry.to_json(), "active_skin_id": active})
-
-    def _skins_art(self, query: dict[str, list[str]]) -> None:
-        """Decode a skin's artwork frame for the TUI skin-art visualizer."""
-        skins = self._require_skins()
-        requested = str((query.get("skin_id") or [""])[0]).strip()
-        skin_id = requested or skins.active_skin_id
-        entry = skins.get(skin_id)
-        if entry is None:
-            raise ServeError(f"unknown skin: {skin_id}", 404)
-        if entry.wsz_path is None:
-            raise ServeError(f"skin {skin_id} carries no artwork source", 422)
-        art = load_skin_art(entry.wsz_path)
-        if art is None:
-            raise ServeError(f"skin {skin_id} carries no main artwork", 422)
-        art["spectrum"] = [list(rgb_of(stop) or (255, 255, 255)) for stop in entry.vis.spectrum]
-        self._ok(art=art)
 
     def _skins_museum(self, query: dict[str, list[str]]) -> None:
         museum = self._require_museum()
