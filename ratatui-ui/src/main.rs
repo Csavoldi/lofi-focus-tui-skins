@@ -348,6 +348,10 @@ fn worker_loop(api: Api, rx: mpsc::Receiver<Command>, tx: Sender<InMsg>) {
                 }
                 Err(err) => InMsg::Toast(format!("skin install failed: {err}"), ToastKind::Err),
             },
+            Command::FetchSkinArt(skin_id) => match api.get_skin_art(Some(&skin_id)) {
+                Ok(art) => InMsg::SkinArt(skin_id, Ok(art)),
+                Err(err) => InMsg::SkinArt(skin_id, Err(err)),
+            },
         };
         let _ = tx.send(message);
         let _ = tx.send(InMsg::Idle);
@@ -425,6 +429,7 @@ fn run(
                 InMsg::Skins(skins, active) => app.apply_skins(skins, active),
                 InMsg::SkinsSearched(query, hits) => app.apply_skin_search(query, hits),
                 InMsg::SkinApplied(skin) => app.apply_skin(&skin, true),
+                InMsg::SkinArt(skin_id, result) => app.apply_skin_art(skin_id, result),
                 InMsg::Toast(msg, kind) => app.toast(msg, kind),
                 InMsg::RerunApplied(request) => app.apply_rerun_request(&request),
                 InMsg::FavoriteToggled(favorite) => app.toast(
@@ -441,6 +446,7 @@ fn run(
         app.expire_toasts();
         app.tick_visualizer();
         app.update_eq_snapshot();
+        app.request_skin_art(&cmd_tx);
 
         let poll_ms = if app.status.state == "playing" {
             40

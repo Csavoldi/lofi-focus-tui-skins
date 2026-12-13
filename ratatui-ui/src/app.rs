@@ -7,7 +7,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::layout::{Position, Rect};
 use serde_json::{json, Value};
 
-use crate::api::{AudioMeter, MuseumHit, OptionItem, OptionsPayload, Record, SkinEntry, Status};
+use crate::api::{
+    AudioMeter, MuseumHit, OptionItem, OptionsPayload, Record, SkinArt, SkinEntry, Status,
+};
 use crate::theme::{Palette, VisPalette};
 
 pub const EQ_BARS: usize = 96;
@@ -43,6 +45,7 @@ impl VocalMode {
 pub enum VizMode {
     Spectrum,
     Oscilloscope,
+    SkinArt,
 }
 
 impl VizMode {
@@ -50,13 +53,15 @@ impl VizMode {
         match self {
             Self::Spectrum => "spectrum",
             Self::Oscilloscope => "scope",
+            Self::SkinArt => "skinart",
         }
     }
 
     pub fn toggle(self) -> Self {
         match self {
             Self::Spectrum => Self::Oscilloscope,
-            Self::Oscilloscope => Self::Spectrum,
+            Self::Oscilloscope => Self::SkinArt,
+            Self::SkinArt => Self::Spectrum,
         }
     }
 }
@@ -116,6 +121,7 @@ pub enum Command {
     ImportSkin(String),
     MuseumSearch(String),
     MuseumInstall(String),
+    FetchSkinArt(String),
 }
 
 #[derive(Debug)]
@@ -128,6 +134,7 @@ pub enum InMsg {
     Skins(Vec<SkinEntry>, String),
     SkinsSearched(String, Vec<MuseumHit>),
     SkinApplied(SkinEntry),
+    SkinArt(String, Result<SkinArt, String>),
     Idle,
 }
 
@@ -229,6 +236,11 @@ pub struct App {
     pub hover: Option<ClickTarget>,
     pub skins: Vec<SkinEntry>,
     pub active_skin_id: String,
+    /// Cached artwork frame for the skin-art view (None until fetched).
+    pub skin_art: Option<SkinArt>,
+    /// Skin id the cached — or in-flight/failed — artwork belongs to. Doubles
+    /// as the staleness key and the no-refetch guard.
+    pub skin_art_for: String,
     pub classic_chrome: bool,
     pub skin_importing: bool,
     pub skin_import_draft: String,
@@ -287,6 +299,8 @@ impl App {
             hover: None,
             skins: Vec::new(),
             active_skin_id: String::new(),
+            skin_art: None,
+            skin_art_for: String::new(),
             classic_chrome: false,
             skin_importing: false,
             skin_import_draft: String::new(),
@@ -1213,6 +1227,40 @@ impl App {
         }
     }
 
+    /// Ask the worker for artwork when the skin-art view is active and the
+    /// cached frame does not belong to the active skin. The main loop calls
+    /// this every tick; it is a cheap no-op unless something is stale.
+    pub fn request_skin_art(&mut self, tx: &Sender<Command>) {
+        if self.viz_mode != VizMode::SkinArt {
+            return;
+        }
+        if self.skin_art_for == self.active_skin_id {
+            return;
+        }
+        self.skin_art_for = self.active_skin_id.clone();
+        let _ = tx.send(Command::FetchSkinArt(self.active_skin_id.clone()));
+    }
+
+    /// Artwork fetch result: cache the frame, or fall back to the spectrum
+    /// view with a toast when the skin has no usable artwork.
+    pub fn apply_skin_art(&mut self, skin_id: String, result: Result<SkinArt, String>) {
+        match result {
+            Ok(art) => {
+                // Drop responses that landed after the skin changed.
+                if self.active_skin_id == skin_id {
+                    self.skin_art = Some(art);
+                }
+            }
+            Err(err) => {
+                self.toast(format!("skin artwork unavailable: {err}"), ToastKind::Err);
+                if self.viz_mode == VizMode::SkinArt {
+                    self.viz_mode = VizMode::Spectrum;
+                    self.skin_art_for.clear();
+                }
+            }
+        }
+    }
+
     /// Museum search results: park the cursor on the first row. A response
     /// that lands after search mode closed is stale and dropped.
     pub fn apply_skin_search(&mut self, query: String, results: Vec<MuseumHit>) {
@@ -1859,7 +1907,50 @@ pub(crate) mod tests {
         app.on_key(key(KeyCode::Char('w')), &tx);
         assert_eq!(app.viz_mode, VizMode::Oscilloscope);
         app.on_key(key(KeyCode::Char('w')), &tx);
+        assert_eq!(app.viz_mode, VizMode::SkinArt);
+        app.on_key(key(KeyCode::Char('w')), &tx);
         assert_eq!(app.viz_mode, VizMode::Spectrum);
+    }
+
+    #[test]
+    fn request_skin_art_fetches_once_per_skin() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut app = test_app();
+        app.active_skin_id = "wsz:abc".to_string();
+        // Not in skin-art mode → no fetch.
+        app.request_skin_art(&tx);
+        assert!(rx.try_recv().is_err());
+        app.viz_mode = VizMode::SkinArt;
+        app.request_skin_art(&tx);
+        assert!(matches!(rx.try_recv(), Ok(Command::FetchSkinArt(id)) if id == "wsz:abc"));
+        // Attempted/cached for this skin → second call is a no-op.
+        app.request_skin_art(&tx);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn apply_skin_art_caches_and_falls_back() {
+        let mut app = test_app();
+        let art = SkinArt {
+            width: 1,
+            height: 1,
+            rgb: vec![0, 0, 0],
+            title_band: None,
+            thumb_track: None,
+        };
+        // Success caches the frame for the active skin.
+        app.active_skin_id = "wsz:abc".to_string();
+        app.apply_skin_art("wsz:abc".to_string(), Ok(art.clone()));
+        assert_eq!(app.skin_art, Some(art.clone()));
+        // A stale response for another skin is dropped.
+        app.apply_skin_art("wsz:other".to_string(), Ok(art));
+        assert_eq!(app.skin_art.as_ref().map(|a| a.width), Some(1));
+        // Failure reverts to the spectrum view and clears the guard.
+        app.viz_mode = VizMode::SkinArt;
+        app.skin_art_for = "wsz:abc".to_string();
+        app.apply_skin_art("wsz:abc".to_string(), Err("no main artwork".to_string()));
+        assert_eq!(app.viz_mode, VizMode::Spectrum);
+        assert!(app.skin_art_for.is_empty());
     }
 
     #[test]
