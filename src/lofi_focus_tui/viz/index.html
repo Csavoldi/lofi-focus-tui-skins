@@ -5,13 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>lofi viz — mesh grid</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; }
-    body { background: linear-gradient(#040308 0%, #0a0616 55%, #140b24 100%); }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #07040e; }
     canvas { display: block; }
+    #hint {
+      position: fixed; left: 14px; bottom: 12px;
+      color: #6a5a8a; font: 12px/1.5 ui-monospace, Menlo, monospace;
+      opacity: 0.85; transition: opacity 2.5s ease; pointer-events: none;
+    }
   </style>
 </head>
 <body>
   <canvas></canvas>
-  <script type="module" src="app.js"></script>
+  <div id="hint">mesh grid — playing audio drives the field · silent → idle ripple</div>
+  <script type="module" src="/viz/app.js"></script>
 </body>
 </html>
