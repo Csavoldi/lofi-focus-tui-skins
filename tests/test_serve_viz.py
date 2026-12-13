@@ -77,6 +77,15 @@ def test_viz_serves_three_module(daemon):
     assert "javascript" in headers["Content-Type"]
 
 
+def test_viz_serves_three_core(daemon):
+    # three.module.js imports three.core.js — missing this 404s the whole
+    # module graph and the visualizer never boots.
+    base, _ = daemon
+    status, headers, _ = fetch(base, "/viz/three.core.js")
+    assert status == 200
+    assert "javascript" in headers["Content-Type"]
+
+
 def test_viz_unknown_asset_404s(daemon):
     base, _ = daemon
     status, _, _ = fetch(base, "/viz/nope.js")

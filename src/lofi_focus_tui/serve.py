@@ -152,6 +152,8 @@ _VIZ_TYPES = {
     "index.html": "text/html; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
     "three.module.js": "text/javascript; charset=utf-8",
+    # three >= ~r167 splits its ESM build: three.module.js imports three.core.js
+    "three.core.js": "text/javascript; charset=utf-8",
 }
 
 
