@@ -7,6 +7,7 @@ Fixtures synthesize .wsz archives in memory — the repo ships no skins.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -16,6 +17,7 @@ import urllib.request
 import zipfile
 
 import pytest
+from PIL import Image
 
 from lofi_focus_tui.audio.output import OutputManager
 from lofi_focus_tui.audio.playback import PlaybackManager
@@ -51,6 +53,25 @@ def skin_blob() -> bytes:
         {
             "VisColor.txt": FULL_VISCOLOR.encode(),
             "Pledit.TXT": FULL_PLEDIT.encode(),
+        }
+    )
+
+
+def art_blob() -> bytes:
+    """Synthetic skin with artwork: 40x20 main bitmap, blue title band, posbar."""
+    main = Image.new("RGB", (40, 20), (10, 10, 30))
+    for y in range(3, 9):
+        for x in range(5, 35):
+            main.putpixel((x, y), (0, 128, 255))
+    posbar = Image.new("RGB", (40, 6), (60, 60, 60))
+    main_buf, pos_buf = io.BytesIO(), io.BytesIO()
+    main.save(main_buf, format="BMP")
+    posbar.save(pos_buf, format="BMP")
+    return make_wsz(
+        {
+            "main.bmp": main_buf.getvalue(),
+            "posBar.bmp": pos_buf.getvalue(),
+            "VisColor.txt": FULL_VISCOLOR.encode(),
         }
     )
 
@@ -116,9 +137,7 @@ def test_skins_lists_builtin_themes(skins_daemon):
     skins = payload["skins"]
     assert len(skins) == 10
     assert all(entry["source"] == "builtin" for entry in skins)
-    assert [entry["id"] for entry in skins] == [
-        f"builtin:{name}" for name in THEMES
-    ]
+    assert [entry["id"] for entry in skins] == [f"builtin:{name}" for name in THEMES]
     city = next(entry for entry in skins if entry["id"] == "builtin:city_pop")
     assert city["wsz_path"] is None
     assert city["palette"]["value"] == "#e8e2d2"
@@ -253,3 +272,48 @@ def test_skins_unavailable_without_injection(tmp_path):
         thread.join(timeout=5)
         server.server_close()
         manager.shutdown()
+
+
+def test_skins_art_payload(skins_daemon, tmp_path):
+    """The art endpoint returns a renderable frame: pixels, band, track, stops."""
+    base, _skins = skins_daemon
+    blob = art_blob()
+    source = tmp_path / "art.wsz"
+    source.write_bytes(blob)
+    post(base, "/skins/import", {"path": str(source)})
+    body = get(base, f"/skins/art?skin_id=wsz:{md5_of(blob)}")
+    assert body["ok"] is True
+    art = body["art"]
+    assert (art["width"], art["height"]) == (40, 20)
+    assert len(base64.b64decode(art["rgb"])) == 40 * 20 * 3
+    assert art["title_band"] == {"x": 5, "y": 3, "width": 30, "height": 6}
+    assert art["thumb_track"] == {"y": 11, "x0": 4, "x1": 26}
+    assert len(art["spectrum"]) == 16
+    assert all(len(stop) == 3 for stop in art["spectrum"])
+
+
+def test_skins_art_defaults_to_active_skin(skins_daemon, tmp_path):
+    base, _skins = skins_daemon
+    blob = art_blob()
+    source = tmp_path / "art2.wsz"
+    source.write_bytes(blob)
+    post(base, "/skins/import", {"path": str(source), "select": True})
+    body = get(base, "/skins/art")
+    assert body["ok"] is True
+    assert (body["art"]["width"], body["art"]["height"]) == (40, 20)
+
+
+def test_skins_art_without_main_bitmaps_is_422(skins_daemon, tmp_path):
+    base, _skins = skins_daemon
+    blob = make_wsz({"VisColor.txt": FULL_VISCOLOR.encode()})
+    source = tmp_path / "noart.wsz"
+    source.write_bytes(blob)
+    post(base, "/skins/import", {"path": str(source)})
+    status, _body = get_error(base, f"/skins/art?skin_id=wsz:{md5_of(blob)}")
+    assert status == 422
+
+
+def test_skins_art_unknown_skin_is_404(skins_daemon):
+    base, _skins = skins_daemon
+    status, _body = get_error(base, "/skins/art?skin_id=wsz:deadbeef")
+    assert status == 404
