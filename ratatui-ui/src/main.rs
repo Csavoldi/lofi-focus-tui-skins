@@ -157,7 +157,10 @@ fn ensure_daemon(args: &Args) -> Result<Option<Child>, String> {
     for _ in 0..120 {
         thread::sleep(Duration::from_millis(100));
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("`{}` exited during startup ({status})", args.serve_cmd));
+            return Err(format!(
+                "`{}` exited during startup ({status})",
+                args.serve_cmd
+            ));
         }
         if api.health().is_ok() {
             return Ok(Some(child));
@@ -273,9 +276,7 @@ fn worker_loop(api: Api, rx: mpsc::Receiver<Command>, tx: Sender<InMsg>) {
                     let short: String = session_id.chars().take(8).collect();
                     InMsg::Toast(format!("playing saved {short}"), ToastKind::Ok)
                 }
-                Err(err) => {
-                    InMsg::Toast(format!("could not play session: {err}"), ToastKind::Err)
-                }
+                Err(err) => InMsg::Toast(format!("could not play session: {err}"), ToastKind::Err),
             },
             Command::Rerun(session_id, minutes) => match api.rerun(&session_id, minutes) {
                 Ok((status, request)) => {
@@ -287,9 +288,7 @@ fn worker_loop(api: Api, rx: mpsc::Receiver<Command>, tx: Sender<InMsg>) {
                         ToastKind::Info,
                     )
                 }
-                Err(err) => {
-                    InMsg::Toast(format!("could not rerun session: {err}"), ToastKind::Err)
-                }
+                Err(err) => InMsg::Toast(format!("could not rerun session: {err}"), ToastKind::Err),
             },
             Command::Extend(session_id, minutes) => match api.extend(&session_id, minutes) {
                 Ok((status, request)) => {
@@ -301,9 +300,7 @@ fn worker_loop(api: Api, rx: mpsc::Receiver<Command>, tx: Sender<InMsg>) {
                         ToastKind::Info,
                     )
                 }
-                Err(err) => {
-                    InMsg::Toast(format!("could not extend clip: {err}"), ToastKind::Err)
-                }
+                Err(err) => InMsg::Toast(format!("could not extend clip: {err}"), ToastKind::Err),
             },
             Command::Export(directory) => match api.export(&directory) {
                 Ok(path) => {
@@ -431,7 +428,11 @@ fn run(
                 InMsg::Toast(msg, kind) => app.toast(msg, kind),
                 InMsg::RerunApplied(request) => app.apply_rerun_request(&request),
                 InMsg::FavoriteToggled(favorite) => app.toast(
-                    if favorite { "starred session" } else { "removed star" },
+                    if favorite {
+                        "starred session"
+                    } else {
+                        "removed star"
+                    },
                     ToastKind::Ok,
                 ),
                 InMsg::Idle => app.busy = false,
@@ -441,10 +442,16 @@ fn run(
         app.tick_visualizer();
         app.update_eq_snapshot();
 
-        let poll_ms = if app.status.state == "playing" { 40 } else { 50 };
+        let poll_ms = if app.status.state == "playing" {
+            40
+        } else {
+            50
+        };
         if event::poll(Duration::from_millis(poll_ms))? {
             match event::read()? {
-                Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
+                Event::Key(key)
+                    if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
+                {
                     app.on_key(key, &cmd_tx);
                 }
                 Event::Mouse(mouse) => {

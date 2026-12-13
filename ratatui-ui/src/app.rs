@@ -366,10 +366,12 @@ impl App {
                 self.sel.focus = Self::cycle_idx(self.options.focus.len(), self.sel.focus, delta);
             }
             SettingField::Preset => {
-                self.sel.preset = Self::cycle_idx(self.options.preset.len(), self.sel.preset, delta);
+                self.sel.preset =
+                    Self::cycle_idx(self.options.preset.len(), self.sel.preset, delta);
             }
             SettingField::Energy => {
-                self.sel.energy = Self::cycle_idx(self.options.energy.len(), self.sel.energy, delta);
+                self.sel.energy =
+                    Self::cycle_idx(self.options.energy.len(), self.sel.energy, delta);
             }
             SettingField::Style => {
                 self.sel.style = Self::cycle_idx(self.options.style.len(), self.sel.style, delta);
@@ -489,7 +491,8 @@ impl App {
     pub fn tick_visualizer(&mut self) {
         if self.status.state == "playing" && self.has_live_meter() {
             for i in 0..EQ_BARS {
-                let target_band = Self::resample_linear(&self.meter.bands, EQ_BARS, i).clamp(0.0, 1.0);
+                let target_band =
+                    Self::resample_linear(&self.meter.bands, EQ_BARS, i).clamp(0.0, 1.0);
                 let prev = self.smooth_bands[i];
                 let alpha = if target_band >= prev { 0.65 } else { 0.22 };
                 self.smooth_bands[i] = prev + (target_band - prev) * alpha;
@@ -645,17 +648,35 @@ impl App {
                 self.send(tx, Command::RefreshHistory);
                 self.send(tx, Command::Ping);
             }
-            KeyCode::Char('1') => self.sel.focus = Self::cycle_idx(self.options.focus.len(), self.sel.focus, 1),
-            KeyCode::Char('p') => self.sel.preset = Self::cycle_idx(self.options.preset.len(), self.sel.preset, 1),
-            KeyCode::Char('2') => self.sel.duration = Self::cycle_idx(self.options.durations.len(), self.sel.duration, 1),
-            KeyCode::Char('3') => self.sel.energy = Self::cycle_idx(self.options.energy.len(), self.sel.energy, 1),
-            KeyCode::Char('4') => self.sel.style = Self::cycle_idx(self.options.style.len(), self.sel.style, 1),
-            KeyCode::Char('5') => self.sel.vibe = Self::cycle_idx(self.options.vibe.len(), self.sel.vibe, 1),
-            KeyCode::Char('6') => self.sel.master = Self::cycle_idx(self.options.master.len(), self.sel.master, 1),
+            KeyCode::Char('1') => {
+                self.sel.focus = Self::cycle_idx(self.options.focus.len(), self.sel.focus, 1)
+            }
+            KeyCode::Char('p') => {
+                self.sel.preset = Self::cycle_idx(self.options.preset.len(), self.sel.preset, 1)
+            }
+            KeyCode::Char('2') => {
+                self.sel.duration =
+                    Self::cycle_idx(self.options.durations.len(), self.sel.duration, 1)
+            }
+            KeyCode::Char('3') => {
+                self.sel.energy = Self::cycle_idx(self.options.energy.len(), self.sel.energy, 1)
+            }
+            KeyCode::Char('4') => {
+                self.sel.style = Self::cycle_idx(self.options.style.len(), self.sel.style, 1)
+            }
+            KeyCode::Char('5') => {
+                self.sel.vibe = Self::cycle_idx(self.options.vibe.len(), self.sel.vibe, 1)
+            }
+            KeyCode::Char('6') => {
+                self.sel.master = Self::cycle_idx(self.options.master.len(), self.sel.master, 1)
+            }
             KeyCode::Char('t') => self.cycle_theme(),
             KeyCode::Char('w') => {
                 self.viz_mode = self.viz_mode.toggle();
-                self.toast(format!("visualizer: {}", self.viz_mode.as_str()), ToastKind::Info);
+                self.toast(
+                    format!("visualizer: {}", self.viz_mode.as_str()),
+                    ToastKind::Info,
+                );
             }
             KeyCode::Char('[') => self.send(tx, Command::Volume(-0.1)),
             KeyCode::Char(']') => self.send(tx, Command::Volume(0.1)),
@@ -670,7 +691,8 @@ impl App {
                 }
             }
             KeyCode::Char('c') => {
-                if self.status.is_background_generating() || self.status.queued_session_id.is_some() {
+                if self.status.is_background_generating() || self.status.queued_session_id.is_some()
+                {
                     self.send(tx, Command::CancelGeneration);
                 }
             }
@@ -831,11 +853,12 @@ impl App {
                             let step = if delta < 0 { 0.1 } else { -0.1 };
                             self.send(tx, Command::Volume(step));
                         }
-                        ClickTarget::ProgressBar => {
-                            if self.status.duration_seconds > 0.0 && !self.status.is_generating() {
-                                let step = if delta < 0 { -10.0 } else { 10.0 };
-                                self.send(tx, Command::Seek(step));
-                            }
+                        ClickTarget::ProgressBar
+                            if self.status.duration_seconds > 0.0
+                                && !self.status.is_generating() =>
+                        {
+                            let step = if delta < 0 { -10.0 } else { 10.0 };
+                            self.send(tx, Command::Seek(step));
                         }
                         _ => {}
                     }
@@ -1042,14 +1065,13 @@ impl App {
             }
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => self.cursor = self.prompt_draft.chars().count(),
-            KeyCode::Char(c) => {
+            KeyCode::Char(c)
                 if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && self.prompt_draft.chars().count() < MAX_PROMPT
-                {
-                    let byte = self.byte_index(self.cursor);
-                    self.prompt_draft.insert(byte, c);
-                    self.cursor += 1;
-                }
+                    && self.prompt_draft.chars().count() < MAX_PROMPT =>
+            {
+                let byte = self.byte_index(self.cursor);
+                self.prompt_draft.insert(byte, c);
+                self.cursor += 1;
             }
             _ => {}
         }
@@ -1067,9 +1089,21 @@ impl App {
         match key.code {
             KeyCode::Esc | KeyCode::Char('h') => self.modal = Modal::None,
             KeyCode::Down | KeyCode::Char('j') => self.modal = Modal::Guide { scroll: scroll + 1 },
-            KeyCode::Up | KeyCode::Char('k') => self.modal = Modal::Guide { scroll: scroll.saturating_sub(1) },
-            KeyCode::PageDown => self.modal = Modal::Guide { scroll: scroll + 10 },
-            KeyCode::PageUp => self.modal = Modal::Guide { scroll: scroll.saturating_sub(10) },
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.modal = Modal::Guide {
+                    scroll: scroll.saturating_sub(1),
+                }
+            }
+            KeyCode::PageDown => {
+                self.modal = Modal::Guide {
+                    scroll: scroll + 10,
+                }
+            }
+            KeyCode::PageUp => {
+                self.modal = Modal::Guide {
+                    scroll: scroll.saturating_sub(10),
+                }
+            }
             KeyCode::Char('q') => self.should_quit = true,
             _ => {}
         }
@@ -1293,13 +1327,19 @@ impl App {
             KeyCode::Up => {
                 if let Modal::Skins { idx, .. } = self.modal {
                     let next = idx.saturating_sub(1);
-                    self.modal = Modal::Skins { idx: next, scroll: next };
+                    self.modal = Modal::Skins {
+                        idx: next,
+                        scroll: next,
+                    };
                 }
             }
             KeyCode::Down => {
                 if let Modal::Skins { idx, .. } = self.modal {
                     let next = (idx + 1).min(self.skin_search_results.len().saturating_sub(1));
-                    self.modal = Modal::Skins { idx: next, scroll: next };
+                    self.modal = Modal::Skins {
+                        idx: next,
+                        scroll: next,
+                    };
                 }
             }
             KeyCode::Backspace => {
@@ -1323,14 +1363,13 @@ impl App {
                     self.skin_search_cursor += 1;
                 }
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c)
                 if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && self.skin_search_query.chars().count() < 256
-                {
-                    let byte = self.skin_search_byte_index(self.skin_search_cursor);
-                    self.skin_search_query.insert(byte, c);
-                    self.skin_search_cursor += 1;
-                }
+                    && self.skin_search_query.chars().count() < 256 =>
+            {
+                let byte = self.skin_search_byte_index(self.skin_search_cursor);
+                self.skin_search_query.insert(byte, c);
+                self.skin_search_cursor += 1;
             }
             _ => {}
         }
@@ -1373,22 +1412,19 @@ impl App {
                     self.skin_import_draft.remove(byte);
                 }
             }
-            KeyCode::Left => {
-                self.skin_import_cursor = self.skin_import_cursor.saturating_sub(1)
-            }
+            KeyCode::Left => self.skin_import_cursor = self.skin_import_cursor.saturating_sub(1),
             KeyCode::Right => {
                 if self.skin_import_cursor < self.skin_import_draft.chars().count() {
                     self.skin_import_cursor += 1;
                 }
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c)
                 if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && self.skin_import_draft.chars().count() < 256
-                {
-                    let byte = self.skin_import_byte_index(self.skin_import_cursor);
-                    self.skin_import_draft.insert(byte, c);
-                    self.skin_import_cursor += 1;
-                }
+                    && self.skin_import_draft.chars().count() < 256 =>
+            {
+                let byte = self.skin_import_byte_index(self.skin_import_cursor);
+                self.skin_import_draft.insert(byte, c);
+                self.skin_import_cursor += 1;
             }
             _ => {}
         }
@@ -1457,14 +1493,13 @@ impl App {
                     self.export_cursor += 1;
                 }
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c)
                 if !key.modifiers.contains(KeyModifiers::CONTROL)
-                    && self.export_draft.chars().count() < 256
-                {
-                    let byte = self.export_byte_index(self.export_cursor);
-                    self.export_draft.insert(byte, c);
-                    self.export_cursor += 1;
-                }
+                    && self.export_draft.chars().count() < 256 =>
+            {
+                let byte = self.export_byte_index(self.export_cursor);
+                self.export_draft.insert(byte, c);
+                self.export_cursor += 1;
             }
             _ => {}
         }
@@ -1630,7 +1665,10 @@ pub(crate) mod tests {
 
     #[test]
     fn style_tags_parse() {
-        assert_eq!(App::parse_style_tags("lofi, neo_soul"), vec!["lofi", "neo_soul"]);
+        assert_eq!(
+            App::parse_style_tags("lofi, neo_soul"),
+            vec!["lofi", "neo_soul"]
+        );
         assert_eq!(App::parse_style_tags("  "), Vec::<String>::new());
         assert_eq!(App::parse_style_tags("jazz"), vec!["jazz"]);
     }
@@ -1701,7 +1739,15 @@ pub(crate) mod tests {
     #[test]
     fn eq_heights_stay_in_range_for_all_states() {
         let mut app = test_app();
-        for state in ["idle", "planning", "generating", "ready", "playing", "paused", "error"] {
+        for state in [
+            "idle",
+            "planning",
+            "generating",
+            "ready",
+            "playing",
+            "paused",
+            "error",
+        ] {
             app.status.state = state.to_string();
             for i in [0, 7, 42, EQ_BARS - 1] {
                 let h = app.eq_height(i);
@@ -1732,7 +1778,10 @@ pub(crate) mod tests {
         assert_eq!(app.theme_name(), "city_pop");
         app.cycle_theme();
         assert_eq!(app.theme_name(), "paper");
-        assert_eq!(app.palette.accent, ratatui::style::Color::Rgb(0xc2, 0x70, 0x3d));
+        assert_eq!(
+            app.palette.accent,
+            ratatui::style::Color::Rgb(0xc2, 0x70, 0x3d)
+        );
         app.cycle_theme();
         assert_eq!(app.theme_name(), "city_pop");
     }
@@ -1793,7 +1842,10 @@ pub(crate) mod tests {
 
         render_for_test(&mut app);
         let (mx, my) = region_center(&app, ClickTarget::Setting(SettingField::Master));
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), mx, my), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Left), mx, my),
+            &tx,
+        );
         assert_eq!(app.options.master[app.sel.master].value, "auto");
         app.on_mouse(mouse_ev(MouseEventKind::ScrollDown, mx, my), &tx);
         assert_eq!(app.options.master[app.sel.master].value, "studio");
@@ -1916,7 +1968,9 @@ pub(crate) mod tests {
     fn render_for_test(app: &mut App) {
         let backend = ratatui::backend::TestBackend::new(100, 30);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
-        terminal.draw(|frame| crate::ui::render(frame, app)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::render(frame, app))
+            .unwrap();
     }
 
     fn region_center(app: &App, target: ClickTarget) -> (u16, u16) {
@@ -1936,10 +1990,16 @@ pub(crate) mod tests {
         render_for_test(&mut app);
 
         let (px, py) = region_center(&app, ClickTarget::Setting(SettingField::Preset));
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), px, py), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Left), px, py),
+            &tx,
+        );
         assert_eq!(app.options.preset[app.sel.preset].value, "neo_soul");
 
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Right), px, py), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Right), px, py),
+            &tx,
+        );
         assert_eq!(app.options.preset[app.sel.preset].value, "classic_lofi");
 
         // Hovering reveals ‹ / › stepper targets cleanly
@@ -1947,7 +2007,10 @@ pub(crate) mod tests {
         assert_eq!(app.hover_setting(), Some(SettingField::Preset));
         render_for_test(&mut app);
         let (prev_x, prev_y) = region_center(&app, ClickTarget::SettingPrev(SettingField::Preset));
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), prev_x, prev_y), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Left), prev_x, prev_y),
+            &tx,
+        );
         assert_eq!(app.options.preset[app.sel.preset].value, "neo_soul");
 
         let (vx, vy) = region_center(&app, ClickTarget::Setting(SettingField::Vibe));
@@ -1957,11 +2020,17 @@ pub(crate) mod tests {
         assert_eq!(app.options.vibe[app.sel.vibe].value, "auto");
 
         let (dx, dy) = region_center(&app, ClickTarget::Setting(SettingField::Duration));
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), dx, dy), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Left), dx, dy),
+            &tx,
+        );
         assert_eq!(app.options.durations[app.sel.duration], 45);
 
         let (mx, my) = region_center(&app, ClickTarget::Setting(SettingField::VocalMode));
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), mx, my), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Left), mx, my),
+            &tx,
+        );
         assert_eq!(app.vocal_mode, VocalMode::Vocals);
 
         let (tx_col, tx_row) = region_center(&app, ClickTarget::Setting(SettingField::Theme));
@@ -1979,14 +2048,20 @@ pub(crate) mod tests {
         render_for_test(&mut app);
 
         let (px, py) = region_center(&app, ClickTarget::Setting(SettingField::Prompt));
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), px, py), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Left), px, py),
+            &tx,
+        );
         assert!(app.editing);
         for c in "rain".chars() {
             app.on_key(key(KeyCode::Char(c)), &tx);
         }
 
         let (mx, my) = region_center(&app, ClickTarget::Setting(SettingField::VocalMode));
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), mx, my), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Left), mx, my),
+            &tx,
+        );
         assert!(!app.editing);
         assert_eq!(app.prompt, "rain");
         assert_eq!(app.vocal_mode, VocalMode::Vocals);
@@ -2007,7 +2082,10 @@ pub(crate) mod tests {
         render_for_test(&mut app);
 
         let (vx, vy) = region_center(&app, ClickTarget::Visualizer);
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), vx, vy), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Left), vx, vy),
+            &tx,
+        );
         assert_eq!(app.viz_mode, VizMode::Oscilloscope);
 
         let (rx_col, rx_row) = region_center(&app, ClickTarget::RecentSession(0));
@@ -2043,7 +2121,10 @@ pub(crate) mod tests {
 
         render_for_test(&mut app);
         let (cx, cy) = region_center(&app, ClickTarget::CancelGeneration);
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), cx, cy), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Left), cx, cy),
+            &tx,
+        );
         assert!(matches!(rx.try_recv().unwrap(), Command::CancelGeneration));
 
         app.status.generating = false;
@@ -2054,7 +2135,10 @@ pub(crate) mod tests {
 
         render_for_test(&mut app);
         let (nx, ny) = region_center(&app, ClickTarget::PlayNext);
-        app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), nx, ny), &tx);
+        app.on_mouse(
+            mouse_ev(MouseEventKind::Down(MouseButton::Left), nx, ny),
+            &tx,
+        );
         assert!(matches!(rx.try_recv().unwrap(), Command::PlayNext));
 
         app.on_key(key(KeyCode::Char('n')), &tx);
@@ -2163,10 +2247,7 @@ pub(crate) mod tests {
         let wsz = skin_entry("wsz:abc123", "Alpha", "local");
         app.apply_skins(vec![wsz], "wsz:abc123".to_string());
         assert_eq!(app.active_skin_id, "wsz:abc123");
-        assert_eq!(
-            app.palette.accent,
-            ratatui::style::Color::Rgb(255, 0, 170)
-        );
+        assert_eq!(app.palette.accent, ratatui::style::Color::Rgb(255, 0, 170));
         assert!(app.classic_chrome);
 
         let mut builtin_app = test_app();
@@ -2441,8 +2522,7 @@ pub(crate) mod tests {
         app.skin_searching = true;
         app.skin_search_query = "base".to_string();
         app.skin_searched_query = "base".to_string();
-        app.skin_search_results =
-            vec![museum_hit(MD5_A, "Alpha"), museum_hit(MD5_B, "Beta")];
+        app.skin_search_results = vec![museum_hit(MD5_A, "Alpha"), museum_hit(MD5_B, "Beta")];
         render_for_test(&mut app);
         let (x, y) = region_center(&app, ClickTarget::ModalSkinSearchRow(1));
         app.on_mouse(mouse_ev(MouseEventKind::Down(MouseButton::Left), x, y), &tx);

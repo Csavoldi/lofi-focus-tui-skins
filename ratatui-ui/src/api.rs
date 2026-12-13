@@ -195,7 +195,11 @@ impl Record {
     }
 
     pub fn date(&self) -> String {
-        self.created_at.chars().take(16).collect::<String>().replace('T', " ")
+        self.created_at
+            .chars()
+            .take(16)
+            .collect::<String>()
+            .replace('T', " ")
     }
 }
 
@@ -443,10 +447,9 @@ impl Api {
             &json!({"session_id": session_id, "duration_minutes": minutes}),
         )?;
         Self::check_ok(&value)?;
-        let status: Status = serde_json::from_value(
-            value.get("status").cloned().unwrap_or(Value::Null),
-        )
-        .map_err(|e| e.to_string())?;
+        let status: Status =
+            serde_json::from_value(value.get("status").cloned().unwrap_or(Value::Null))
+                .map_err(|e| e.to_string())?;
         let request = value.get("request").cloned().unwrap_or(Value::Null);
         Ok((status, request))
     }
