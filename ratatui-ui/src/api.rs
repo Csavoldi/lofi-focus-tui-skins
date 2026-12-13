@@ -50,87 +50,6 @@ pub struct Status {
     pub queued_preset: Option<String>,
 }
 
-use base64::Engine as _;
-
-/// Title-band rectangle on the artwork (pixel coords) for the marquee overlay.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ArtRect {
-    pub x: u16,
-    pub y: u16,
-    pub width: u16,
-    pub height: u16,
-}
-
-/// Position-bar thumb track (pixel coords): the thumb travels x0..=x1 at row y.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ThumbTrack {
-    pub y: u16,
-    pub x0: u16,
-    pub x1: u16,
-}
-
-/// Decoded skin artwork frame for the skin-art visualizer: an RGB bitmap
-/// (top-down, `width * height * 3` bytes) plus overlay anchors.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SkinArt {
-    pub width: u16,
-    pub height: u16,
-    pub rgb: Vec<u8>,
-    pub title_band: Option<ArtRect>,
-    pub thumb_track: Option<ThumbTrack>,
-}
-
-fn u16_field(value: &Value, key: &str) -> Option<u16> {
-    value
-        .get(key)
-        .and_then(Value::as_u64)
-        .and_then(|v| u16::try_from(v).ok())
-}
-
-fn parse_art_rect(value: &Value) -> Option<ArtRect> {
-    Some(ArtRect {
-        x: u16_field(value, "x")?,
-        y: u16_field(value, "y")?,
-        width: u16_field(value, "width")?,
-        height: u16_field(value, "height")?,
-    })
-}
-
-fn parse_thumb_track(value: &Value) -> Option<ThumbTrack> {
-    Some(ThumbTrack {
-        y: u16_field(value, "y")?,
-        x0: u16_field(value, "x0")?,
-        x1: u16_field(value, "x1")?,
-    })
-}
-
-/// Parse the inner `art` object of a /skins/art response.
-fn parse_skin_art(art: &Value) -> Result<SkinArt, String> {
-    let width = u16_field(art, "width").ok_or("artwork payload missing width")?;
-    let height = u16_field(art, "height").ok_or("artwork payload missing height")?;
-    let encoded = art
-        .get("rgb")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "artwork payload missing pixels".to_string())?;
-    let rgb = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|err| format!("artwork pixels are not valid base64: {err}"))?;
-    let expected = usize::from(width) * usize::from(height) * 3;
-    if rgb.len() != expected {
-        return Err(format!(
-            "artwork pixel buffer holds {} bytes, expected {expected}",
-            rgb.len()
-        ));
-    }
-    Ok(SkinArt {
-        width,
-        height,
-        rgb,
-        title_band: art.get("title_band").and_then(parse_art_rect),
-        thumb_track: art.get("thumb_track").and_then(parse_thumb_track),
-    })
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(default)]
 pub struct AudioMeter {
@@ -306,20 +225,6 @@ impl Api {
 
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.base, path)
-    }
-
-    /// Artwork frame for the skin-art visualizer (GET /skins/art).
-    pub fn get_skin_art(&self, skin_id: Option<&str>) -> Result<SkinArt, String> {
-        let path = match skin_id.map(str::trim) {
-            Some(id) if !id.is_empty() => format!("/skins/art?skin_id={}", encode_query(id)),
-            _ => "/skins/art".to_string(),
-        };
-        let value = self.get_value(&path)?;
-        Self::check_ok(&value)?;
-        let art = value
-            .get("art")
-            .ok_or_else(|| "malformed artwork response".to_string())?;
-        parse_skin_art(art)
     }
 
     fn check_ok(value: &Value) -> Result<(), String> {
@@ -668,47 +573,5 @@ mod tests {
         assert_eq!(encode_query("lofi beat"), "lofi+beat");
         assert_eq!(encode_query("a&b=c"), "a%26b%3Dc");
         assert_eq!(encode_query("ü"), "%C3%BC");
-    }
-
-    #[test]
-    fn skin_art_parses_full_payload() {
-        let rgb = [255u8, 0, 0, 0, 0, 255];
-        let value = serde_json::json!({
-            "width": 2,
-            "height": 1,
-            "rgb": base64::engine::general_purpose::STANDARD.encode(rgb),
-            "title_band": {"x": 0, "y": 0, "width": 2, "height": 1},
-            "thumb_track": {"y": 0, "x0": 0, "x1": 1},
-        });
-        let art = parse_skin_art(&value).unwrap();
-        assert_eq!((art.width, art.height), (2, 1));
-        assert_eq!(art.rgb, rgb);
-        assert_eq!(
-            art.title_band,
-            Some(ArtRect {
-                x: 0,
-                y: 0,
-                width: 2,
-                height: 1
-            })
-        );
-        assert_eq!(art.thumb_track, Some(ThumbTrack { y: 0, x0: 0, x1: 1 }));
-    }
-
-    #[test]
-    fn skin_art_rejects_bad_payloads() {
-        // A 2x2 image needs 12 pixel bytes; 6 is a length mismatch.
-        let good_b64 = base64::engine::general_purpose::STANDARD.encode([0u8; 12]);
-        let short_b64 = base64::engine::general_purpose::STANDARD.encode([0u8; 6]);
-        let short = serde_json::json!({"width": 2, "height": 2, "rgb": short_b64});
-        assert!(parse_skin_art(&short).is_err(), "length mismatch must fail");
-        let nodim = serde_json::json!({"rgb": good_b64});
-        assert!(parse_skin_art(&nodim).is_err(), "missing dims must fail");
-        let bad = serde_json::json!({"width": 2, "height": 2, "rgb": "!!!nope!!!"});
-        assert!(parse_skin_art(&bad).is_err(), "bad base64 must fail");
-        let minimal = serde_json::json!({"width": 2, "height": 2, "rgb": good_b64});
-        let art = parse_skin_art(&minimal).unwrap();
-        assert_eq!(art.title_band, None, "band is optional");
-        assert_eq!(art.thumb_track, None, "track is optional");
     }
 }
