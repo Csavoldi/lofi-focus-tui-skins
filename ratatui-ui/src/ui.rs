@@ -187,7 +187,9 @@ fn render_skin_art(frame: &mut Frame, app: &mut App, area: Rect) {
         fill_pixels(&mut pixels, &art, x, track.y, 3, 8, [245, 240, 228]);
     }
 
-    // Half-block sampling: two artwork rows per terminal cell.
+    // Area-averaged half-block sampling: each cell half is the mean of the
+    // artwork region it covers. Point sampling at this stride (~3x3 artwork
+    // pixels per cell) aliases badly; the box filter keeps it smooth.
     let art_w = usize::from(art.width);
     let art_h = usize::from(art.height);
     let cols = usize::from(art_area.width);
@@ -195,12 +197,21 @@ fn render_skin_art(frame: &mut Frame, app: &mut App, area: Rect) {
     if art_w > 0 && art_h > 0 && cols > 0 && rows > 0 {
         let buffer = frame.buffer_mut();
         for cy in 0..rows {
-            let y_top = ((cy * 2 * art_h) / (rows * 2)).min(art_h - 1);
-            let y_bot = (((cy * 2 + 1) * art_h) / (rows * 2)).min(art_h - 1);
+            let y0 = (cy * art_h) / rows;
+            let y1 = ((((cy + 1) * art_h) / rows).max(y0 + 1)).min(art_h);
+            // Split the cell's rows in half; a one-row footprint paints the
+            // same row into both halves.
+            let (top_end, bottom_start) = if y1 - y0 >= 2 {
+                let ym = y0 + (y1 - y0) / 2;
+                (ym, ym)
+            } else {
+                (y1, y0)
+            };
             for cx in 0..cols {
-                let x = ((cx * art_w) / cols).min(art_w - 1);
-                let top = pixel_at(&pixels, art_w, x, y_top);
-                let bottom = pixel_at(&pixels, art_w, x, y_bot);
+                let x0 = (cx * art_w) / cols;
+                let x1 = ((((cx + 1) * art_w) / cols).max(x0 + 1)).min(art_w);
+                let top = avg_region(&pixels, art_w, x0, x1, y0, top_end);
+                let bottom = avg_region(&pixels, art_w, x0, x1, bottom_start, y1);
                 if let Some(cell) =
                     buffer.cell_mut((art_area.x + cx as u16, art_area.y + cy as u16))
                 {
@@ -320,6 +331,26 @@ fn pixel_at(pixels: &[u8], width: usize, x: usize, y: usize) -> [u8; 3] {
         Some([r, g, b]) => [*r, *g, *b],
         _ => [0, 0, 0],
     }
+}
+
+/// Mean RGB of the half-open region [x0,x1) x [y0,y1); black when empty.
+fn avg_region(pixels: &[u8], width: usize, x0: usize, x1: usize, y0: usize, y1: usize) -> [u8; 3] {
+    let mut sum = [0u64; 3];
+    let mut n = 0u64;
+    for y in y0..y1 {
+        let mut i = (y * width + x0) * 3;
+        for _ in x0..x1 {
+            sum[0] += pixels[i] as u64;
+            sum[1] += pixels[i + 1] as u64;
+            sum[2] += pixels[i + 2] as u64;
+            i += 3;
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return [0, 0, 0];
+    }
+    [(sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8]
 }
 
 /// Paint a clamped rectangle of pixels into the framebuffer.
@@ -2294,6 +2325,19 @@ mod tests {
             .content()
             .iter()
             .any(|cell| cell.bg == ratatui::style::Color::Rgb(9, 8, 7)));
+    }
+
+    #[test]
+    fn avg_region_averages_footprints() {
+        // 2x1 framebuffer: red then blue.
+        let px = [255u8, 0, 0, 0, 0, 255];
+        assert_eq!(avg_region(&px, 2, 0, 2, 0, 1), [127, 0, 127]);
+        assert_eq!(avg_region(&px, 2, 0, 1, 0, 1), [255, 0, 0]);
+        assert_eq!(
+            avg_region(&px, 2, 1, 1, 0, 1),
+            [0, 0, 0],
+            "empty region is black"
+        );
     }
 
     #[test]
