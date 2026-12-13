@@ -15,6 +15,7 @@ GET  /status             current ``BackendStatus``
 GET  /options            option catalogs, durations, and themes
 GET  /history?limit=N    recent session records, newest first
 GET  /meter              live playback FFT spectrum & oscilloscope trace
+GET  /viz                mesh-grid visualizer web app (static assets under /viz/)
 GET  /skins              available skins and the active skin id
 POST /skins/select       body: ``{"skin_id": str}``
 POST /skins/import       body: ``{"path": str}`` — archive a user-supplied .wsz
@@ -145,12 +146,36 @@ def options_payload() -> dict[str, Any]:
     }
 
 
+# Static assets for the /viz mesh-grid visualizer (vendored three.js lives here).
+_VIZ_DIR = (Path(__file__).resolve().parent / "viz").resolve()
+_VIZ_TYPES = {
+    "index.html": "text/html; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "three.module.js": "text/javascript; charset=utf-8",
+}
+
+
 class ServeHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "lofi-serve/0.1"
     manager: Any = None  # injected by create_server
     skins: SkinManager | None = None  # injected by create_server
     museum: MuseumClient | None = None  # injected by create_server
+
+    def _send_file(self, name: str) -> None:
+        """Serve a whitelisted static asset from the viz package directory."""
+        ctype = _VIZ_TYPES.get(name)
+        if ctype is None:
+            raise ServeError(f"unknown viz asset: {name}", 404)
+        path = (_VIZ_DIR / name).resolve()
+        if not path.is_relative_to(_VIZ_DIR) or not path.is_file():
+            raise ServeError(f"unknown viz asset: {name}", 404)
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         if os.environ.get("LOFI_SERVE_DEBUG"):
@@ -218,6 +243,10 @@ class ServeHandler(BaseHTTPRequestHandler):
                     for record in self.manager.recent_records(limit=limit)
                 ]
                 self._ok(records=records)
+            elif url.path in ("/viz", "/viz/"):
+                self._send_file("index.html")
+            elif url.path.startswith("/viz/"):
+                self._send_file(url.path[len("/viz/") :])
             else:
                 raise ServeError(f"unknown path: {url.path}", 404)
         except ServeError as exc:
