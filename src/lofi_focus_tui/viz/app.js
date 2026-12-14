@@ -5,7 +5,10 @@
 import * as THREE from '/viz/three.module.js';
 
 const CONFIG = {
-  grid: { cols: 120, rows: 130, spanX: 40, zNear: 6, zFar: -46 },
+  // spanX = spectrum width: bands run left(bass) -> right(treble) along X.
+  // 24 keeps the full span on-screen from mid-depth forward at 16:9 (only the
+  // nearest foreground rows crop, like the old lateral layout did).
+  grid: { cols: 120, rows: 130, spanX: 24, zNear: 6, zFar: -46 },
   camera: {
     fov: 60, y: 3.4, z: 9, lookY: -3.2, lookZ: -18,
     bobAmp: 0.14, bobSpeed: 0.4, swayAmp: 1.2, swaySpeed: 0.05,
@@ -45,6 +48,7 @@ const energies = new Float32Array(COUNT);
 const seeds = new Float32Array(COUNT);
 const xs = new Float32Array(COLS);
 const zs = new Float32Array(ROWS);
+const colEnergy = new Float32Array(COLS); // smoothed band energy per column (spectrum axis)
 for (let c = 0; c < COLS; c++) xs[c] = -spanX / 2 + spanX * (c / (COLS - 1));
 for (let r = 0; r < ROWS; r++) zs[r] = zNear + (zFar - zNear) * (r / (ROWS - 1));
 let vi = 0;
@@ -213,36 +217,39 @@ function updateField(t, dt) {
 
   const idle = !audioActive;
   const idleAmp = CONFIG.audio.idleAmp;
-  vi = 0;
-  for (let r = 0; r < ROWS; r++) {
-    const z = zs[r];
-    // Front rows carry the bass: row -> band linear across the spectrum.
-    const bandF = (r / (ROWS - 1)) * (BANDS - 1);
+  // Spectrum runs left -> right: column -> band linear interpolation
+  // (bass at the left edge, treble at the right). Depth rows carry texture,
+  // not frequency.
+  for (let c = 0; c < COLS; c++) {
+    const bandF = (c / (COLS - 1)) * (BANDS - 1);
     const b0 = bandF | 0;
     const b1 = Math.min(BANDS - 1, b0 + 1);
     const frac = bandF - b0;
-    const eRow = smooth[b0] * (1 - frac) + smooth[b1] * frac;
+    colEnergy[c] = smooth[b0] * (1 - frac) + smooth[b1] * frac;
+  }
+  vi = 0;
+  for (let r = 0; r < ROWS; r++) {
+    const z = zs[r];
     // The wave field scrolls toward the camera (crests move to decreasing r);
     // rows recycle through the phase term, so the runway is endless without
     // moving geometry.
-    const wave = Math.sin(t * M.scrollSpeed + r * M.rowPhaseStep)
-      * M.waveAmp * (0.35 + 0.65 * eRow);
+    const waveBase = Math.sin(t * M.scrollSpeed + r * M.rowPhaseStep) * M.waveAmp;
 
     for (let c = 0; c < COLS; c++, vi++) {
       const x = xs[c];
       const seed = seeds[vi];
-      let e, y;
+      const eC = colEnergy[c];
+      let y;
       if (idle) {
         const ripple = Math.sin(z * 0.4 + t * 0.9 + seed * 0.35)
           * Math.cos(x * 0.22 - t * 0.5);
-        e = idleAmp * (0.6 + 0.4 * ripple);
-        y = e * 2.2;
+        y = idleAmp * (0.6 + 0.4 * ripple) * 2.2;
       } else {
         // Per-column noise keeps ripples organic instead of flat wavefronts.
         const nz = Math.sin(x * 0.5 + t * 0.8 + seed)
           * Math.cos(x * 0.19 - t * 0.37 + z * 0.11);
-        e = eRow * (0.9 + 0.25 * nz);
-        y = eRow * M.heightScale + wave + nz * M.noiseAmp * (0.3 + 0.7 * eRow);
+        const wave = waveBase * (0.35 + 0.65 * eC);
+        y = eC * M.heightScale + wave + nz * M.noiseAmp * (0.3 + 0.7 * eC);
       }
       // Color/size energy: a visible floor glow plus normalized displacement.
       const sparkle = 0.05 * Math.sin(t * 3.1 + seed * 5.0);
