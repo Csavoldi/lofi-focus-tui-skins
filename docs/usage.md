@@ -58,6 +58,16 @@ q       quit
 
 Press `h` to open the option guide. Press `Escape` or `h` to close it; selection and session actions are suppressed while it is open, and `q` remains the global quit key.
 
+## Visualizer
+
+The daemon serves a web-based Mesh Grid visualizer that reacts to the live audio spectrum. With the daemon running, open:
+
+```text
+http://127.0.0.1:<port>/viz
+```
+
+(For example `http://127.0.0.1:8799/viz` when started with `lofi-serve --port 8799`.) While a session plays, the dot field is driven by the 96-band FFT from `GET /meter`; when nothing is playing it settles into a gentle idle ripple. Three.js 0.187.0 is vendored under `src/lofi_focus_tui/viz/` (MIT) — no CDN or network access needed.
+
 ## Option Meanings
 
 ### Focus
