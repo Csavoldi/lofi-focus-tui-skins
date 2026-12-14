@@ -68,6 +68,8 @@ http://127.0.0.1:<port>/viz
 
 (For example `http://127.0.0.1:8799/viz` when started with `lofi-serve --port 8799`.) While a session plays, the dot field is driven by the 96-band FFT from `GET /meter`; when nothing is playing it settles into a gentle idle ripple. Three.js 0.187.0 is vendored under `src/lofi_focus_tui/viz/` (MIT) — no CDN or network access needed.
 
+The terminal UI carries the same idea in miniature: a small braille dot-matrix box under the track title in the now playing panel. The spectrum runs left (bass) to right (treble), dots fill up to each band's energy with peak-hold dots floating above, and silence settles into the same gentle idle ripple. Press `w` (or click the box) to switch it to the oscilloscope waveform trace.
+
 ## Option Meanings
 
 ### Focus

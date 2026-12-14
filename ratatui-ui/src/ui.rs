@@ -15,7 +15,6 @@ use crate::app::{
 };
 use crate::theme::{Palette, VisPalette};
 
-const EQ_RAMP: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 const KEYBAR_SETUP: [(&str, &str); 12] = [
@@ -78,12 +77,12 @@ fn render_base(frame: &mut Frame, app: &mut App, area: Rect) {
     let middle_constraints = [Constraint::Percentage(58), Constraint::Percentage(42)];
     if app.classic_chrome {
         let chunks = Layout::vertical([
-            Constraint::Length(1), // header
-            Constraint::Length(7), // now playing
-            Constraint::Min(5),    // session | recent
-            Constraint::Length(1), // toast line
-            Constraint::Length(1), // transport strip
-            Constraint::Length(2), // keybar
+            Constraint::Length(1),  // header
+            Constraint::Length(11), // now playing + viz box
+            Constraint::Min(5),     // session | recent
+            Constraint::Length(1),  // toast line
+            Constraint::Length(1),  // transport strip
+            Constraint::Length(2),  // keybar
         ])
         .split(area);
         render_header(frame, app, chunks[0]);
@@ -97,11 +96,11 @@ fn render_base(frame: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
     let chunks = Layout::vertical([
-        Constraint::Length(1), // header
-        Constraint::Length(7), // now playing
-        Constraint::Min(5),    // session | recent
-        Constraint::Length(1), // toast line
-        Constraint::Length(2), // keybar
+        Constraint::Length(1),  // header
+        Constraint::Length(11), // now playing + viz box
+        Constraint::Min(5),     // session | recent
+        Constraint::Length(1),  // toast line
+        Constraint::Length(2),  // keybar
     ])
     .split(area);
 
@@ -200,15 +199,19 @@ fn render_now_playing(frame: &mut Frame, app: &mut App, area: Rect) {
     let block = panel("now playing", palette);
     frame.render_widget(block, area);
     let inner = inner_rect(area);
-    let rows = Layout::vertical([Constraint::Length(1); 5]).split(inner);
+    let rows = Layout::vertical([
+        Constraint::Length(1), // track
+        Constraint::Length(5), // visualizer box
+        Constraint::Length(1), // progress
+        Constraint::Length(1), // info
+        Constraint::Length(1), // message / queue
+    ])
+    .split(inner);
 
     frame.render_widget(track_line(app, rows[0].width as usize), rows[0]);
     push_hit(&mut app.hit_map, rows[0], ClickTarget::TrackToggle);
 
-    frame.render_widget(
-        Paragraph::new(eq_line(app, rows[1].width as usize)),
-        rows[1],
-    );
+    render_viz_box(frame, app, rows[1]);
     push_hit(&mut app.hit_map, rows[1], ClickTarget::Visualizer);
 
     let (left_label, right_label, bar_w, frac) = progress_layout(app, rows[2].width as usize);
@@ -466,59 +469,163 @@ fn track_line(app: &App, width: usize) -> Paragraph<'static> {
     ]))
 }
 
-fn eq_line(app: &App, width: usize) -> Line<'static> {
-    if app.viz_mode == VizMode::Oscilloscope
-        && matches!(app.status.state.as_str(), "playing" | "paused")
-    {
-        return scope_line(
-            &app.smooth_wave,
-            width,
-            app.palette,
-            app.vis,
-            app.status.state == "paused",
-        );
+fn render_viz_box(frame: &mut Frame, app: &App, area: Rect) {
+    let block = panel("viz", app.palette);
+    frame.render_widget(block, area);
+    let inner = inner_rect(area);
+    let lines = viz_box_lines(app, inner.width as usize, inner.height as usize);
+    if !lines.is_empty() {
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+}
+
+/// Mini mesh-grid visualizer for the small "viz" box in the now playing panel.
+///
+/// Spectrum mode paints a braille dot terrain: every sub-column is one FFT
+/// band (left = bass, right = treble — the same orientation as the /viz web
+/// visualizer), dots fill from the bottom up to the band energy, and a
+/// peak-hold dot floats above the surface while the peak decays. States
+/// without a live meter get a slow rolling ripple. Oscilloscope mode
+/// delegates to [`scope_rows`] for the waveform trace.
+fn viz_box_lines(app: &App, width: usize, inner_rows: usize) -> Vec<Line<'static>> {
+    if width == 0 || inner_rows == 0 {
+        return Vec::new();
     }
     let palette = app.palette;
     let vis = app.vis;
-    let mut spans = Vec::with_capacity(width);
-    for i in 0..width {
-        let src = if width > EQ_BARS {
-            i * EQ_BARS / width
-        } else {
-            i
-        };
-        let h = app.eq_height(src) as usize;
-        let color = if app.status.state.as_str() == "paused" {
-            palette.desc
-        } else if app.eq_peak_height(src) as usize > h {
-            vis.peak
-        } else {
-            // Bottom-to-top height map: stop 0 at the base, stop 15 at full height.
-            vis.spectrum[h * 15 / 7]
-        };
-        spans.push(Span::styled(EQ_RAMP[h].to_string(), Style::new().fg(color)));
+    let state = app.status.state.as_str();
+    if app.viz_mode == VizMode::Oscilloscope && matches!(state, "playing" | "paused") {
+        return scope_rows(
+            &app.smooth_wave,
+            width,
+            inner_rows,
+            palette,
+            vis,
+            state == "paused",
+        );
     }
-    Line::from(spans)
+    const LEFT_DOTS: [u32; 4] = [0x01, 0x02, 0x04, 0x40];
+    const RIGHT_DOTS: [u32; 4] = [0x08, 0x10, 0x20, 0x80];
+    let sub_rows = (inner_rows * 4).min(32);
+    let sub_cols = width * 2;
+    let t = app.now();
+    let idle = !matches!(state, "playing" | "paused" | "planning" | "generating");
+    // Per sub-column: fill bitmask (bit = sub-row counted from the top), the
+    // peak-hold row above the surface, and the gradient color for its dots.
+    let mut fills = vec![0u32; sub_cols];
+    let mut colors = vec![vis.spectrum[0]; sub_cols];
+    let mut peaks = vec![None::<usize>; sub_cols];
+    for sx in 0..sub_cols {
+        if idle {
+            // Slow rolling ripple so the box stays alive while nothing plays.
+            let wave = 1.0
+                + 1.6
+                    * (0.5 + 0.5 * (sx as f64 * 0.33 + t * 1.25).sin())
+                    * (0.6 + 0.4 * (sx as f64 * 0.141 - t * 0.8).cos());
+            let h = wave.round().clamp(1.0, (sub_rows - 1) as f64) as usize;
+            let mut mask = 0u32;
+            for sy in (sub_rows - h)..sub_rows {
+                mask |= 1u32 << sy;
+            }
+            fills[sx] = mask;
+            colors[sx] = vis.spectrum[2];
+            continue;
+        }
+        let band = if sub_cols > EQ_BARS {
+            sx * EQ_BARS / sub_cols
+        } else {
+            sx
+        }
+        .min(EQ_BARS - 1);
+        let h = app.eq_height(band);
+        // Bottom-up fill: h/7 of the box height, leaving the top sub-rows as
+        // headroom for peak-hold dots.
+        let surf = (h as f64 / 7.0 * (sub_rows as f64 - 1.0)).round() as i64;
+        if surf > 0 {
+            let mut mask = 0u32;
+            for sy in (sub_rows as i64 - surf)..sub_rows as i64 {
+                mask |= 1u32 << sy as u32;
+            }
+            fills[sx] = mask;
+        }
+        colors[sx] = if state == "paused" {
+            palette.desc
+        } else {
+            vis.spectrum[(h as usize * 15 / 7).min(15)]
+        };
+        let peak = (app.eq_peak_height(band) as f64 / 7.0 * (sub_rows as f64 - 1.0)).round() as i64;
+        if peak > surf && peak < sub_rows as i64 {
+            peaks[sx] = Some((sub_rows as i64 - 1 - peak) as usize);
+        }
+    }
+    let mut lines = Vec::with_capacity(inner_rows);
+    for cy in 0..inner_rows {
+        let mut spans = Vec::with_capacity(width);
+        for cx in 0..width {
+            let mut bits = 0u32;
+            let mut peak = false;
+            let mut best_lit = 0usize;
+            let mut fg = colors[0];
+            for (k, sx) in [cx * 2, cx * 2 + 1].into_iter().enumerate() {
+                let mut lit = 0usize;
+                for i in 0..4 {
+                    let sy = cy * 4 + i;
+                    if sy < sub_rows && fills[sx] & (1u32 << sy) != 0 {
+                        bits |= if k == 0 { LEFT_DOTS[i] } else { RIGHT_DOTS[i] };
+                        lit += 1;
+                    }
+                }
+                if let Some(pr) = peaks[sx] {
+                    if (cy * 4..cy * 4 + 4).contains(&pr) {
+                        let i = pr - cy * 4;
+                        bits |= if k == 0 { LEFT_DOTS[i] } else { RIGHT_DOTS[i] };
+                        peak = true;
+                    }
+                }
+                if lit >= best_lit {
+                    best_lit = lit;
+                    fg = colors[sx];
+                }
+            }
+            let fg = if peak { vis.peak } else { fg };
+            let glyph = if bits == 0 {
+                ' '
+            } else {
+                char::from_u32(0x2800 + bits).unwrap_or('⠀')
+            };
+            spans.push(Span::styled(
+                glyph.to_string(),
+                Style::new().fg(fg).bg(vis.bg),
+            ));
+        }
+        lines.push(Line::from(spans));
+    }
+    lines
 }
 
-pub fn scope_line(
+/// Braille waveform trace `rows` character rows tall. One braille cell per
+/// two sub-columns; dots connect adjacent samples so the trace stays
+/// continuous. `rows: 1` is the classic single-line oscilloscope.
+fn scope_rows(
     samples: &[f64],
     width: usize,
+    rows: usize,
     palette: Palette,
     vis: VisPalette,
     paused: bool,
-) -> Line<'static> {
+) -> Vec<Line<'static>> {
     const LEFT_DOTS: [u8; 4] = [0x01, 0x02, 0x04, 0x40];
     const RIGHT_DOTS: [u8; 4] = [0x08, 0x10, 0x20, 0x80];
-    let mut spans = Vec::with_capacity(width);
-    if width == 0 {
-        return Line::from(spans);
+    if width == 0 || rows == 0 {
+        return Vec::new();
     }
+    let sub_rows = (rows * 4).min(32);
+    let sub_cols = width * 2;
     let sample_at = |sub: usize| -> f64 {
         if samples.is_empty() {
             return 0.0;
         }
-        let max_sub = (width * 2).saturating_sub(1).max(1);
+        let max_sub = sub_cols.saturating_sub(1).max(1);
         let pos = (sub as f64) * ((samples.len() - 1) as f64) / (max_sub as f64);
         let lo = pos.floor() as usize;
         let hi = (lo + 1).min(samples.len() - 1);
@@ -526,37 +633,57 @@ pub fn scope_line(
         (samples[lo] * (1.0 - frac) + samples[hi] * frac).clamp(-1.0, 1.0)
     };
     let row_for = |val: f64| -> usize {
-        ((1.0 - val.clamp(-1.0, 1.0)) * 1.5).round().clamp(0.0, 3.0) as usize
+        let span = (sub_rows - 1) as f64 / 2.0;
+        ((1.0 - val.clamp(-1.0, 1.0)) * span)
+            .round()
+            .clamp(0.0, span) as usize
     };
+    // Per sub-column: connected run of lit sub-rows (bitmask) + amplitude.
+    let mut masks = vec![0u32; sub_cols];
+    let mut amps = vec![0f64; sub_cols];
     let mut prev_row = row_for(sample_at(0));
-    for col in 0..width {
-        let s_left = sample_at(col * 2);
-        let s_right = sample_at(col * 2 + 1);
-        let r_left = row_for(s_left);
-        let r_right = row_for(s_right);
-
-        let mut bits: u8 = 0;
-        bits |= LEFT_DOTS[prev_row.min(r_left)..=prev_row.max(r_left)]
-            .iter()
-            .fold(0, |acc, &dot| acc | dot);
-        bits |= RIGHT_DOTS[r_left.min(r_right)..=r_left.max(r_right)]
-            .iter()
-            .fold(0, |acc, &dot| acc | dot);
-        prev_row = r_right;
-
-        let amp = s_left.abs().max(s_right.abs());
-        let color = if paused {
-            palette.desc
+    for sx in 0..sub_cols {
+        let v = sample_at(sx);
+        amps[sx] = v.abs();
+        let r = row_for(v);
+        let (lo, hi) = if sx == 0 {
+            (r, r)
         } else {
-            vis.scope[((amp * 5.0) as usize).min(4)]
+            (prev_row.min(r), prev_row.max(r))
         };
-        let glyph = char::from_u32(0x2800 + bits as u32).unwrap_or('⠀');
-        spans.push(Span::styled(
-            glyph.to_string(),
-            Style::new().fg(color).bg(vis.bg),
-        ));
+        for sy in lo..=hi {
+            masks[sx] |= 1u32 << sy;
+        }
+        prev_row = r;
     }
-    Line::from(spans)
+    let mut lines = Vec::with_capacity(rows);
+    for cy in 0..rows {
+        let mut spans = Vec::with_capacity(width);
+        for cx in 0..width {
+            let mut bits: u8 = 0;
+            for (k, sx) in [cx * 2, cx * 2 + 1].into_iter().enumerate() {
+                for i in 0..4 {
+                    let sy = cy * 4 + i;
+                    if sy < sub_rows && masks[sx] & (1u32 << sy) != 0 {
+                        bits |= if k == 0 { LEFT_DOTS[i] } else { RIGHT_DOTS[i] };
+                    }
+                }
+            }
+            let amp = amps[cx * 2].max(amps[cx * 2 + 1]);
+            let color = if paused {
+                palette.desc
+            } else {
+                vis.scope[((amp * 5.0) as usize).min(4)]
+            };
+            let glyph = char::from_u32(0x2800 + bits as u32).unwrap_or('⠀');
+            spans.push(Span::styled(
+                glyph.to_string(),
+                Style::new().fg(color).bg(vis.bg),
+            ));
+        }
+        lines.push(Line::from(spans));
+    }
+    lines
 }
 
 pub fn clock(seconds: f64) -> String {
@@ -1756,25 +1883,30 @@ mod tests {
     }
 
     #[test]
-    fn scope_line_renders_braille_chars_matching_width() {
+    fn scope_rows_render_braille_chars_matching_width() {
         let palette = Palette::fallback();
         let vis = VisPalette::fallback();
         for samples in [vec![0.0; 16], vec![0.0, 0.9, -0.8, 0.3, -0.2, 0.5]] {
-            let line = scope_line(&samples, 20, palette, vis, false);
-            let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            let lines = scope_rows(&samples, 20, 1, palette, vis, false);
+            let rendered: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
             assert_eq!(rendered.chars().count(), 20);
             assert!(rendered
                 .chars()
                 .all(|c| ('\u{2800}'..='\u{28FF}').contains(&c)));
+            // The viz box calls scope_rows with several rows: one Line per row.
+            let boxed = scope_rows(&samples, 20, 3, palette, vis, false);
+            assert_eq!(boxed.len(), 3);
+            assert!(boxed.iter().all(|l| l.spans.len() == 20));
         }
     }
 
     #[test]
-    fn scope_line_paints_amp_mapped_scope_colors_on_vis_bg() {
+    fn scope_rows_paint_amp_mapped_scope_colors_on_vis_bg() {
         let palette = Palette::fallback();
         let vis = VisPalette::fallback();
         // Loud column (amp 0.9) → top scope stop; quiet column (amp ≈0.19) → first stop.
-        let line = scope_line(&[0.9, -0.9, 0.1, 0.0], 4, palette, vis, false);
+        let lines = scope_rows(&[0.9, -0.9, 0.1, 0.0], 4, 1, palette, vis, false);
+        let line = &lines[0];
         assert_eq!(
             line.spans[0].style.fg,
             Some(ratatui::style::Color::Rgb(0, 128, 255))
@@ -1787,8 +1919,8 @@ mod tests {
             .spans
             .iter()
             .all(|s| s.style.bg == Some(ratatui::style::Color::Rgb(0x12, 0x12, 0x18))));
-        let paused = scope_line(&[0.9, 0.0], 2, palette, vis, true);
-        assert_eq!(paused.spans[0].style.fg, Some(palette.desc));
+        let paused = scope_rows(&[0.9, 0.0], 2, 1, palette, vis, true);
+        assert_eq!(paused[0].spans[0].style.fg, Some(palette.desc));
     }
 
     /// 16 visually distinct spectrum stops: Rgb(0x10 + i*0x0e, 0, 0).
@@ -1809,19 +1941,20 @@ mod tests {
     }
 
     #[test]
-    fn eq_line_paints_height_mapped_spectrum_gradient_and_peak_caps() {
+    fn viz_box_spectrum_paints_gradient_and_peak_caps() {
         let mut app = crate::app::tests::test_app();
         app.vis = gradient_vis();
         app.status.state = "playing".to_string();
         app.apply_meter(crate::api::AudioMeter {
             active: true,
-            bands: vec![0.5; 32],
+            bands: vec![0.5; EQ_BARS],
             wave: vec![],
             rms: 0.0,
             peak: 0.5,
         });
-        // Bar heights: col0 h=7 (at peak → gradient top), col1 h=0 (bottom stop),
-        // col2 h=4 at peak (mid stop), col3 h=4 under a 7 peak (cap color).
+        // Width 48 → 96 sub-columns → one band per sub-column. Cell 0 covers
+        // bands 0+1 (full height next to silence), cell 1 bands 2+3 (mid
+        // height, band 3 under a higher peak → cap color), cell 2 silent.
         app.smooth_bands[0] = 1.0;
         app.smooth_bands[1] = 0.0;
         app.smooth_bands[2] = 0.5;
@@ -1830,11 +1963,60 @@ mod tests {
         app.eq_peaks[1] = 0.0;
         app.eq_peaks[2] = 0.5;
         app.eq_peaks[3] = 1.0;
-        let line = eq_line(&app, 4);
-        assert_eq!(line.spans[0].style.fg, Some(gradient_stop(15)));
-        assert_eq!(line.spans[1].style.fg, Some(gradient_stop(0)));
-        assert_eq!(line.spans[2].style.fg, Some(gradient_stop(8)));
-        assert_eq!(line.spans[3].style.fg, Some(app.vis.peak));
+        let lines = viz_box_lines(&app, 48, 3);
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].spans[0].style.fg, Some(gradient_stop(15)));
+        assert_eq!(lines[0].spans[1].style.fg, Some(app.vis.peak));
+        assert_eq!(lines[0].spans[2].content, " ");
+        assert_eq!(lines[0].spans[2].style.fg, Some(gradient_stop(0)));
+    }
+
+    #[test]
+    fn viz_box_idle_paints_a_rolling_ripple() {
+        let mut app = crate::app::tests::test_app();
+        app.vis = gradient_vis();
+        app.status.state = "idle".to_string();
+        let lines = viz_box_lines(&app, 48, 3);
+        assert_eq!(lines.len(), 3);
+        for line in &lines {
+            assert_eq!(line.spans.len(), 48);
+        }
+        // The ripple never sits flat: the bottom row always carries dots…
+        for span in &lines[2].spans {
+            assert_ne!(span.content, " ");
+        }
+        // …and the height varies across the field.
+        let glyphs: Vec<&str> = lines[2].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(glyphs.windows(2).any(|w| w[0] != w[1]));
+    }
+
+    #[test]
+    fn viz_box_scope_mode_traces_the_waveform() {
+        let mut app = crate::app::tests::test_app();
+        app.vis = VisPalette::fallback();
+        app.status.state = "playing".to_string();
+        app.viz_mode = VizMode::Oscilloscope;
+        for (i, v) in app.smooth_wave.iter_mut().enumerate() {
+            *v = (i as f64 * 0.3).sin();
+        }
+        let lines = viz_box_lines(&app, 48, 3);
+        assert_eq!(lines.len(), 3);
+        for line in &lines {
+            assert_eq!(line.spans.len(), 48);
+            for span in &line.spans {
+                assert!(span
+                    .content
+                    .chars()
+                    .all(|c| ('\u{2800}'..='\u{28FF}').contains(&c)));
+            }
+        }
+        // The trace wanders: adjacent cells don't all sit on the same bits.
+        let bits: Vec<u32> = lines[0]
+            .spans
+            .iter()
+            .map(|s| s.content.chars().next().unwrap() as u32 - 0x2800)
+            .collect();
+        assert!(bits.windows(2).any(|w| w[0] != w[1]));
     }
 
     fn app_skin(id: &str, name: &str, source: &str) -> crate::api::SkinEntry {

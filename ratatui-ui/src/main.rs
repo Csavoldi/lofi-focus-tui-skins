@@ -216,7 +216,7 @@ fn meter_loop(
 ) {
     while !stop.load(Ordering::Relaxed) {
         if is_playing.load(Ordering::Relaxed) {
-            if let Ok(meter) = api.meter(32, 64) {
+            if let Ok(meter) = api.meter(96, 64) {
                 if tx.send(meter).is_err() {
                     break;
                 }
