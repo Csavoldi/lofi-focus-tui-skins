@@ -268,7 +268,9 @@ function updateCamera(t) {
 function resize() {
   const w = window.innerWidth || 1;
   const h = window.innerHeight || 1;
-  renderer.setSize(w, h, false);
+  // updateStyle must stay ON (default): with setPixelRatio(2) and updateStyle=false
+  // the canvas paints at 2x CSS pixels and overflows the window (content clipped).
+  renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
